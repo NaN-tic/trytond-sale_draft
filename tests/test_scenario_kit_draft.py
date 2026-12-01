@@ -16,8 +16,11 @@ class TestKitDraft(test_scenario_kit_shipments.TestKitShipments):
         super().tearDown()
 
     def test(self):
-        activate_modules(['sale_kit', 'sale_draft'])
+        activate_modules([
+                'sale_kit', 'sale_draft', 'sale_invoice_line_standalone'])
         self.setup_company()
+        self.customer.sale_invoice_grouping_method = 'standalone'
+        self.customer.save()
         Shipment = Model.get('stock.shipment.out')
         Move = Model.get('stock.move')
         component = self.make_product('Component')
