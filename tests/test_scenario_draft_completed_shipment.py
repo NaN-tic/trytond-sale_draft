@@ -2,12 +2,14 @@ import unittest
 from decimal import Decimal
 
 from proteus import Model
-from trytond.exceptions import UserWarning
+from trytond.exceptions import UserError, UserWarning
 from trytond.modules.account.tests.tools import (
     create_chart, create_tax, get_accounts)
 from trytond.modules.company.tests.tools import create_company, get_company
+from trytond.model.exceptions import AccessButtonError
 from trytond.tests.test_tryton import drop_db
 from trytond.tests.tools import activate_modules
+from trytond.transaction import Transaction
 
 
 class TestDraftCompletedShipment(unittest.TestCase):
@@ -22,7 +24,8 @@ class TestDraftCompletedShipment(unittest.TestCase):
 
     def test(self):
         config = activate_modules([
-                'sale_draft', 'sale_invoice_grouping', 'sale_shipment_grouping'])
+                'sale_draft', 'sale_invoice_line_standalone',
+                'sale_shipment_grouping'])
         create_company()
         company = get_company()
         create_chart(company)
@@ -59,6 +62,7 @@ class TestDraftCompletedShipment(unittest.TestCase):
         Party = Model.get('party.party')
         Sale = Model.get('sale.sale')
         Invoice = Model.get('account.invoice')
+        InvoiceLine = Model.get('account.invoice.line')
         Shipment = Model.get('stock.shipment.out')
         Warning = Model.get('res.user.warning')
 
@@ -85,10 +89,9 @@ class TestDraftCompletedShipment(unittest.TestCase):
 
         def draft_with_warning(sale):
             shipment, = sale.shipments
-            invoice, = sale.invoices
             stock_quantity = quantity(warehouse)
             move_ids = [m.id for m in shipment.moves]
-            invoice_line_ids = [l.id for l in invoice.lines]
+            invoice_line_ids = [l.id for l in sale.invoice_lines]
             # Dismissing the warning must leave all documents and stock intact.
             for _ in range(2):
                 with self.assertRaises(UserWarning) as caught:
@@ -97,40 +100,37 @@ class TestDraftCompletedShipment(unittest.TestCase):
                 self.assertIn('cancel this action', caught.exception.message)
                 sale.reload()
                 shipment.reload()
-                invoice.reload()
                 self.assertEqual(sale.state, 'processing')
                 self.assertEqual(sale.shipments, [shipment])
-                self.assertEqual(sale.invoices, [invoice])
+                self.assertFalse(sale.invoices)
                 self.assertEqual(shipment.state, 'done')
                 self.assertEqual([m.id for m in shipment.moves], move_ids)
                 self.assertTrue(all(m.state == 'done' for m in shipment.moves))
-                self.assertEqual([l.id for l in invoice.lines], invoice_line_ids)
+                self.assertEqual(
+                    [l.id for l in sale.invoice_lines], invoice_line_ids)
                 self.assertEqual(quantity(warehouse), stock_quantity)
             Warning.skip(caught.exception.name, False, config.context)
             sale.click('draft')
 
-        for group_invoice, group_shipment in (
-                (False, False), (True, False), (True, True)):
-            with self.subTest(group_invoice=group_invoice,
-                    group_shipment=group_shipment):
-                customer = Party(name='Customer')
-                if group_invoice:
-                    customer.sale_invoice_grouping_method = 'standard'
+        for group_shipment in (False, True):
+            with self.subTest(group_shipment=group_shipment):
+                customer = Party(name='Customer',
+                    sale_invoice_grouping_method='standalone')
                 if group_shipment:
                     customer.sale_shipment_grouping_method = 'standard'
                 customer.save()
                 sale = create_sale(customer)
-                other_sale = create_sale(customer, 3) if group_invoice else None
+                other_sale = create_sale(customer, 3) if group_shipment else None
                 sale.reload()
-                invoice, = sale.invoices
+                self.assertFalse(sale.invoices)
+                invoice_line, = sale.invoice_lines
+                self.assertIsNone(invoice_line.invoice)
                 shipment, = sale.shipments
                 complete_shipment(shipment)
                 sale.reload()
                 self.assertEqual(sale.state, 'processing')
                 self.assertTrue(sale.allow_draft)
                 self.assertEqual(sale.shipment_state, 'sent')
-                self.assertEqual(invoice.state, 'draft')
-                self.assertFalse(invoice.number)
                 self.assertEqual(quantity(warehouse),
                     5 if group_shipment else 8)
                 self.assertEqual(quantity(warehouse.storage_location),
@@ -138,10 +138,10 @@ class TestDraftCompletedShipment(unittest.TestCase):
 
                 if other_sale:
                     other_sale.reload()
-                    self.assertEqual(other_sale.invoices, [invoice])
+                    self.assertFalse(other_sale.invoices)
                     other_invoice_line, = other_sale.lines[0].invoice_lines
                     other_move_ids = [m.id for m in other_sale.lines[0].moves]
-                    self.assertEqual(invoice.total_amount, Decimal('110'))
+                    self.assertIsNone(other_invoice_line.invoice)
 
                 deleted_move_ids = [m.id for m in shipment.moves
                     if not other_sale or m.origin == sale.lines[0]
@@ -155,6 +155,8 @@ class TestDraftCompletedShipment(unittest.TestCase):
                 self.assertFalse(sale.invoices)
                 self.assertFalse(sale.lines[0].moves)
                 self.assertFalse(sale.lines[0].invoice_lines)
+                self.assertFalse(InvoiceLine.find([
+                            ('id', '=', invoice_line.id)]))
                 self.assertEqual(sale.lines[0].actual_quantity, 0)
                 self.assertFalse(Move.find([('id', 'in', deleted_move_ids)]))
                 self.assertEqual(quantity(warehouse),
@@ -164,19 +166,14 @@ class TestDraftCompletedShipment(unittest.TestCase):
                 self.assertEqual(quantity(warehouse.output_location), 0)
 
                 if other_sale:
-                    invoice.reload()
                     other_sale.reload()
-                    self.assertEqual(invoice.state, 'draft')
-                    self.assertEqual(invoice.lines, [other_invoice_line])
-                    self.assertEqual(invoice.untaxed_amount, Decimal('60'))
-                    self.assertEqual(invoice.tax_amount, Decimal('6'))
-                    self.assertEqual(invoice.total_amount, Decimal('66'))
+                    self.assertEqual(
+                        other_sale.invoice_lines, [other_invoice_line])
+                    self.assertEqual(other_invoice_line.quantity, 3)
                     self.assertEqual(other_sale.state, 'processing')
-                    self.assertEqual(other_sale.invoices, [invoice])
+                    self.assertFalse(other_sale.invoices)
                     self.assertEqual([m.id for m in other_sale.lines[0].moves],
                         other_move_ids)
-                else:
-                    self.assertFalse(Invoice.find([('id', '=', invoice.id)]))
 
                 if group_shipment:
                     shipment.reload()
@@ -188,25 +185,26 @@ class TestDraftCompletedShipment(unittest.TestCase):
                     self.assertFalse(Shipment.find([('id', '=', shipment.id)]))
 
                 if other_sale:
-                    if group_shipment:
-                        draft_with_warning(other_sale)
-                    else:
-                        other_sale.click('draft')
-                    self.assertFalse(Invoice.find([('id', '=', invoice.id)]))
+                    draft_with_warning(other_sale)
+                    self.assertFalse(InvoiceLine.find([
+                                ('id', '=', other_invoice_line.id)]))
                     self.assertEqual(quantity(warehouse), 10)
 
-                # Reconfirmation creates one full delivery and invoice again.
+                # Reconfirmation creates one delivery and standalone line.
                 sale.click('quote')
                 sale.click('confirm')
                 new_shipment, = sale.shipments
                 self.assertNotEqual(new_shipment.id, shipment.id)
                 move, = new_shipment.outgoing_moves
                 self.assertEqual(move.quantity, 2)
-                new_invoice, = sale.invoices
-                self.assertEqual(new_invoice.total_amount, Decimal('44'))
+                new_invoice_line, = sale.invoice_lines
+                self.assertNotEqual(new_invoice_line.id, invoice_line.id)
+                self.assertEqual(new_invoice_line.quantity, 2)
+                self.assertIsNone(new_invoice_line.invoice)
                 sale.click('draft')
 
-        customer = Party(name='Invoice on Shipment')
+        customer = Party(name='Invoice on Shipment',
+            sale_invoice_grouping_method='standalone')
         customer.save()
         sale = create_sale(customer, invoice_method='fulfillment')
         self.assertFalse(sale.invoices)
@@ -219,8 +217,9 @@ class TestDraftCompletedShipment(unittest.TestCase):
         shipment, = sale.shipments
         complete_shipment(shipment)
         sale.reload()
-        invoice, = sale.invoices
-        self.assertEqual(invoice.state, 'draft')
+        self.assertFalse(sale.invoices)
+        invoice_line, = sale.invoice_lines
+        self.assertIsNone(invoice_line.invoice)
         self.assertTrue(sale.allow_draft)
         draft_with_warning(sale)
         self.assertEqual(sale.state, 'draft')
@@ -228,6 +227,76 @@ class TestDraftCompletedShipment(unittest.TestCase):
         self.assertFalse(sale.invoices)
         self.assertEqual(quantity(warehouse), 10)
 
+        # A draft invoice is protected even when it contains only this sale.
+        # Grouped invoices must also retain all sales' lines and amounts.
+        for grouped in (False, True):
+            customer = Party(name='Attached Invoice',
+                sale_invoice_grouping_method='standard' if grouped else None)
+            customer.save()
+            sale = create_sale(customer)
+            other_sale = create_sale(customer, 3) if grouped else None
+            sale.reload()
+            invoice, = sale.invoices
+            self.assertEqual(invoice.state, 'draft')
+            self.assertFalse(invoice.number)
+            if other_sale:
+                self.assertEqual(other_sale.invoices, [invoice])
+            line_ids = [line.id for line in invoice.lines]
+            total = invoice.total_amount
+            shipment, = sale.shipments
+            move_ids = [m.id for m in shipment.moves]
+            self.assertTrue(sale.allow_draft)
+            with self.assertRaisesRegex(UserError,
+                    'invoice lines are already assigned to an invoice'):
+                sale.click('draft')
+            sale.reload()
+            invoice.reload()
+            shipment.reload()
+            self.assertEqual(sale.state, 'processing')
+            self.assertEqual(invoice.state, 'draft')
+            self.assertEqual([line.id for line in invoice.lines], line_ids)
+            self.assertEqual(invoice.total_amount, total)
+            self.assertEqual(sale.invoices, [invoice])
+            self.assertEqual(sale.shipments, [shipment])
+            self.assertEqual([m.id for m in shipment.moves], move_ids)
+            self.assertEqual(quantity(warehouse), 10)
+
+        # Attaching only one of several standalone lines blocks all cleanup.
+        customer.sale_invoice_grouping_method = 'standalone'
+        customer.save()
+        sale = Sale(party=customer, invoice_method='order')
+        for _ in range(2):
+            line = sale.lines.new()
+            line.product = product
+            line.quantity = 1
+        sale.click('quote')
+        sale.click('confirm')
+        attached_line, free_line = sale.invoice_lines
+        invoice = Invoice(type='out', party=customer)
+        invoice.lines.append(InvoiceLine(attached_line.id))
+        invoice.save()
+        sale.reload()
+        self.assertTrue(sale.allow_draft)
+        with self.assertRaises(UserError):
+            sale.click('draft')
+        # Internal callers must respect the same restriction without UI checks.
+        with Transaction().start(config.database_name, 0,
+                context=config.context):
+            SaleModel = config.pool.get('sale.sale')
+            record = SaleModel(sale.id)
+            with self.assertRaises(UserError):
+                SaleModel.draft([record])
+            self.assertEqual(record.state, 'processing')
+            self.assertEqual(len(record.invoice_lines), 2)
+        self.assertEqual(sale.state, 'processing')
+        self.assertEqual(len(sale.invoice_lines), 2)
+        free_line.reload()
+        attached_line.reload()
+        self.assertIsNone(free_line.invoice)
+        self.assertEqual(attached_line.invoice, invoice)
+
+        customer.sale_invoice_grouping_method = None
+        customer.save()
         for invoice_state in ('numbered', 'cancelled', 'validated'):
             with self.subTest(blocking_invoice=invoice_state):
                 sale = create_sale(customer)
@@ -253,7 +322,8 @@ class TestDraftCompletedShipment(unittest.TestCase):
                 stock_quantity = quantity(warehouse)
                 move_ids = [m.id for m in shipment.moves]
                 invoice_line_ids = [l.id for l in invoice.lines]
-                sale.click('draft')
+                with self.assertRaises(AccessButtonError):
+                    sale.click('draft')
                 self.assertEqual(sale.state, 'processing')
                 self.assertEqual(sale.shipments, [shipment])
                 self.assertEqual(sale.invoices, [invoice])
