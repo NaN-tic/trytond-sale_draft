@@ -2,9 +2,10 @@ import unittest
 from decimal import Decimal
 
 from proteus import Model, Wizard
-from trytond.exceptions import UserWarning
+from trytond.exceptions import UserError, UserWarning
 from trytond.modules.account.tests.tools import create_chart, get_accounts
 from trytond.modules.company.tests.tools import create_company, get_company
+from trytond.model.exceptions import AccessButtonError
 from trytond.tests.test_tryton import drop_db
 from trytond.tests.tools import activate_modules
 from trytond.transaction import Transaction
@@ -21,7 +22,8 @@ class TestDraftExceptions(unittest.TestCase):
         super().tearDown()
 
     def test(self):
-        config = activate_modules('sale_draft')
+        config = activate_modules([
+                'sale_draft', 'sale_invoice_line_standalone'])
         create_company()
         company = get_company()
         create_chart(company)
@@ -52,6 +54,9 @@ class TestDraftExceptions(unittest.TestCase):
                     with self.subTest(quantity=quantity, document=document,
                             exception=exception):
                         sale = Sale(party=customer)
+                        customer.sale_invoice_grouping_method = (
+                            'standalone' if document == 'shipment' else None)
+                        customer.save()
                         sale.invoice_method = 'order'
                         sale.shipment_method = 'order'
                         line = sale.lines.new()
@@ -98,13 +103,15 @@ class TestDraftExceptions(unittest.TestCase):
                                             'invoices_' + exception))
 
                         self.assertEqual(sale.state, 'processing')
-                        if document == 'invoice' and exception:
-                            # Cancelled invoices block drafting, including
+                        if document == 'invoice':
+                            # Attached invoices always block drafting, including
                             # exceptions already ignored or recreated.
-                            self.assertFalse(sale.allow_draft)
+                            self.assertEqual(sale.allow_draft, not exception)
                             invoice_ids = [i.id for i in sale.invoices]
                             move_ids = [m.id for m in sale.lines[0].moves]
-                            sale.click('draft')
+                            error = AccessButtonError if exception else UserError
+                            with self.assertRaises(error):
+                                sale.click('draft')
                             self.assertEqual(sale.state, 'processing')
                             self.assertEqual(
                                 [i.id for i in sale.invoices], invoice_ids)
@@ -135,14 +142,16 @@ class TestDraftExceptions(unittest.TestCase):
                         self.assertEqual(sale.state, 'processing')
                         self.assertEqual(sale.invoice_state, 'pending')
                         self.assertEqual(sale.shipment_state, 'waiting')
-                        invoice, = sale.invoices
-                        invoice_line, = invoice.lines
+                        invoice_line, = sale.invoice_lines
+                        self.assertIsNone(invoice_line.invoice)
                         self.assertEqual(invoice_line.quantity, quantity)
                         line, = sale.lines
                         move, = line.moves
                         self.assertEqual(move.quantity, abs(quantity))
 
         # Received returns are reversed when there is no issued invoice.
+        customer.sale_invoice_grouping_method = 'standalone'
+        customer.save()
         sale = Sale(party=customer, invoice_method='order')
         line = sale.lines.new()
         line.product = product
@@ -174,7 +183,7 @@ class TestDraftExceptions(unittest.TestCase):
         shipment_return.reload()
         self.assertEqual(sale.state, 'processing')
         self.assertEqual(shipment_return.state, 'done')
-        self.assertTrue(sale.invoices)
+        self.assertTrue(sale.invoice_lines)
         Warning = Model.get('res.user.warning')
         Warning.skip(caught.exception.name, False, config.context)
         sale.click('draft')
