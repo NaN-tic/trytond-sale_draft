@@ -1,14 +1,6 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=utf-8\n"
 
-msgctxt "model:ir.message,text:msg_draft_assigned_invoice_lines"
-msgid ""
-"Sale \"%(sale)s\" cannot be returned to draft because some of its invoice "
-"lines are already assigned to an invoice."
-msgstr ""
-"La venda \"%(sale)s\" no es pot tornar a esborrany perquè algunes de les "
-"seves línies de factura ja estan assignades a una factura."
-
 msgctxt "model:ir.message,text:msg_draft_completed_shipments"
 msgid ""
 "The following shipments are completed: %(shipments)s. Returning the sales to "

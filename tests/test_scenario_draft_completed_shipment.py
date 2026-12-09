@@ -2,14 +2,13 @@ import unittest
 from decimal import Decimal
 
 from proteus import Model
-from trytond.exceptions import UserError, UserWarning
+from trytond.exceptions import UserWarning
 from trytond.modules.account.tests.tools import (
     create_chart, create_tax, get_accounts)
 from trytond.modules.company.tests.tools import create_company, get_company
 from trytond.model.exceptions import AccessButtonError
 from trytond.tests.test_tryton import drop_db
 from trytond.tests.tools import activate_modules
-from trytond.transaction import Transaction
 
 
 class TestDraftCompletedShipment(unittest.TestCase):
@@ -227,8 +226,6 @@ class TestDraftCompletedShipment(unittest.TestCase):
         self.assertFalse(sale.invoices)
         self.assertEqual(quantity(warehouse), 10)
 
-        # A draft invoice is protected even when it contains only this sale.
-        # Grouped invoices must also retain all sales' lines and amounts.
         for grouped in (False, True):
             customer = Party(name='Attached Invoice',
                 sale_invoice_grouping_method='standard' if grouped else None)
@@ -241,27 +238,19 @@ class TestDraftCompletedShipment(unittest.TestCase):
             self.assertFalse(invoice.number)
             if other_sale:
                 self.assertEqual(other_sale.invoices, [invoice])
-            line_ids = [line.id for line in invoice.lines]
-            total = invoice.total_amount
-            shipment, = sale.shipments
-            move_ids = [m.id for m in shipment.moves]
-            self.assertTrue(sale.allow_draft)
-            with self.assertRaisesRegex(UserError,
-                    'invoice lines are already assigned to an invoice'):
-                sale.click('draft')
-            sale.reload()
-            invoice.reload()
-            shipment.reload()
-            self.assertEqual(sale.state, 'processing')
-            self.assertEqual(invoice.state, 'draft')
-            self.assertEqual([line.id for line in invoice.lines], line_ids)
-            self.assertEqual(invoice.total_amount, total)
-            self.assertEqual(sale.invoices, [invoice])
-            self.assertEqual(sale.shipments, [shipment])
-            self.assertEqual([m.id for m in shipment.moves], move_ids)
-            self.assertEqual(quantity(warehouse), 10)
+            sale.click('draft')
+            self.assertEqual(sale.state, 'draft')
+            self.assertFalse(sale.invoice_lines)
+            self.assertFalse(sale.shipments)
+            if grouped:
+                invoice.reload()
+                self.assertEqual(invoice.lines, other_sale.invoice_lines)
+                self.assertEqual(invoice.total_amount, Decimal('66'))
+                self.assertEqual(invoice.tax_amount, Decimal('6'))
+            else:
+                self.assertFalse(Invoice.find([('id', '=', invoice.id)]))
 
-        # Attaching only one of several standalone lines blocks all cleanup.
+        # Drafting removes both free and assigned standalone lines.
         customer.sale_invoice_grouping_method = 'standalone'
         customer.save()
         sale = Sale(party=customer, invoice_method='order')
@@ -277,23 +266,11 @@ class TestDraftCompletedShipment(unittest.TestCase):
         invoice.save()
         sale.reload()
         self.assertTrue(sale.allow_draft)
-        with self.assertRaises(UserError):
-            sale.click('draft')
-        # Internal callers must respect the same restriction without UI checks.
-        with Transaction().start(config.database_name, 0,
-                context=config.context):
-            SaleModel = config.pool.get('sale.sale')
-            record = SaleModel(sale.id)
-            with self.assertRaises(UserError):
-                SaleModel.draft([record])
-            self.assertEqual(record.state, 'processing')
-            self.assertEqual(len(record.invoice_lines), 2)
-        self.assertEqual(sale.state, 'processing')
-        self.assertEqual(len(sale.invoice_lines), 2)
-        free_line.reload()
-        attached_line.reload()
-        self.assertIsNone(free_line.invoice)
-        self.assertEqual(attached_line.invoice, invoice)
+        sale.click('draft')
+        self.assertEqual(sale.state, 'draft')
+        self.assertFalse(InvoiceLine.find([
+                    ('id', 'in', [attached_line.id, free_line.id])]))
+        self.assertFalse(Invoice.find([('id', '=', invoice.id)]))
 
         customer.sale_invoice_grouping_method = None
         customer.save()

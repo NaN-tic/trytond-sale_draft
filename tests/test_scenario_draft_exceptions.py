@@ -2,7 +2,7 @@ import unittest
 from decimal import Decimal
 
 from proteus import Model, Wizard
-from trytond.exceptions import UserError, UserWarning
+from trytond.exceptions import UserWarning
 from trytond.modules.account.tests.tools import create_chart, get_accounts
 from trytond.modules.company.tests.tools import create_company, get_company
 from trytond.model.exceptions import AccessButtonError
@@ -103,14 +103,11 @@ class TestDraftExceptions(unittest.TestCase):
                                             'invoices_' + exception))
 
                         self.assertEqual(sale.state, 'processing')
-                        if document == 'invoice':
-                            # Attached invoices always block drafting, including
-                            # exceptions already ignored or recreated.
-                            self.assertEqual(sale.allow_draft, not exception)
+                        if document == 'invoice' and exception:
+                            self.assertFalse(sale.allow_draft)
                             invoice_ids = [i.id for i in sale.invoices]
                             move_ids = [m.id for m in sale.lines[0].moves]
-                            error = AccessButtonError if exception else UserError
-                            with self.assertRaises(error):
+                            with self.assertRaises(AccessButtonError):
                                 sale.click('draft')
                             self.assertEqual(sale.state, 'processing')
                             self.assertEqual(
@@ -143,7 +140,10 @@ class TestDraftExceptions(unittest.TestCase):
                         self.assertEqual(sale.invoice_state, 'pending')
                         self.assertEqual(sale.shipment_state, 'waiting')
                         invoice_line, = sale.invoice_lines
-                        self.assertIsNone(invoice_line.invoice)
+                        if document == 'shipment':
+                            self.assertIsNone(invoice_line.invoice)
+                        else:
+                            self.assertEqual(sale.invoices, [invoice_line.invoice])
                         self.assertEqual(invoice_line.quantity, quantity)
                         line, = sale.lines
                         move, = line.moves

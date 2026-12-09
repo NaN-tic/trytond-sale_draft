@@ -3,9 +3,6 @@
      copyright notices and license terms. -->
 <tryton>
     <data grouped="1">
-        <record model="ir.message" id="msg_draft_assigned_invoice_lines">
-            <field name="text">Sale "%(sale)s" cannot be returned to draft because some of its invoice lines are already assigned to an invoice.</field>
-        </record>
         <record model="ir.message" id="msg_draft_completed_shipments">
             <field name="text">The following shipments are completed: %(shipments)s. Returning the sales to draft will delete their stock moves and delete any shipments left empty, reversing their stock effects. If the goods have already been delivered, cancel this action.</field>
         </record>
