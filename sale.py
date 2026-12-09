@@ -36,8 +36,6 @@ class Sale(metaclass=PoolMeta):
         Move = pool.get('stock.move')
         Shipment = pool.get('stock.shipment.out')
         ShipmentReturn = pool.get('stock.shipment.out.return')
-        InvoiceLine = pool.get('account.invoice.line')
-        Invoice = pool.get('account.invoice')
         LineRecreated = pool.get('sale.line-recreated-stock.move')
         LineIgnored = pool.get('sale.line-ignored-stock.move')
         Warning = pool.get('res.user.warning')
@@ -58,7 +56,6 @@ class Sale(metaclass=PoolMeta):
             shipment_returns.update(sale.shipment_returns)
             invoice_lines.update(il for line in sale.lines
                 for il in line.invoice_lines)
-        invoices = {il.invoice for il in invoice_lines if il.invoice}
 
         completed_shipments = sorted(
             (s for s in shipments | shipment_returns if s.state == 'done'),
@@ -107,9 +104,27 @@ class Sale(metaclass=PoolMeta):
             Move.delete(moves)
             Shipment.delete(shipments)
             ShipmentReturn.delete(shipment_returns)
-            InvoiceLine.delete(list(invoice_lines))
-            invoices = Invoice.browse(invoices)
-            remaining_invoices = [i for i in invoices if i.lines]
-            Invoice.delete([i for i in invoices if not i.lines])
-            Invoice.update_taxes(remaining_invoices)
+            cls._delete_invoice_lines(list(invoice_lines))
         cls._process_invoice_fulfillment_states(cls.browse(to_draft))
+
+    @classmethod
+    def _delete_invoice_lines(cls, lines):
+        pool = Pool()
+        InvoiceLine = pool.get('account.invoice.line')
+        Invoice = pool.get('account.invoice')
+        by_invoice = {}
+        for line in lines:
+            by_invoice.setdefault(line.invoice, []).append(line.id)
+        if standalone := by_invoice.pop(None, []):
+            InvoiceLine.delete(InvoiceLine.browse(standalone))
+
+        # Removing the sale's lines through the invoice also updates its taxes.
+        actions = []
+        for invoice, line_ids in by_invoice.items():
+            actions.extend(([invoice], {'lines': [('delete', line_ids)]}))
+        if actions:
+            Invoice.write(*actions)
+            empty = [i for i in Invoice.browse(by_invoice)
+                if i.state == 'draft' and not i.number and not i.lines]
+            if empty:
+                Invoice.delete(empty)
