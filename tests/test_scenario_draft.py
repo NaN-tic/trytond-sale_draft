@@ -33,7 +33,6 @@ class Test(unittest.TestCase):
         _ = create_chart(company)
         accounts = get_accounts(company)
         revenue = accounts['revenue']
-        revenue = accounts['revenue']
         expense = accounts['expense']
 
         # Create customer
@@ -78,6 +77,9 @@ class Test(unittest.TestCase):
 
         # Create sale to test shipment workflow
         Sale = Model.get('sale.sale')
+        Invoice = Model.get('account.invoice')
+        Shipment = Model.get('stock.shipment.out')
+        Move = Model.get('stock.move')
         sale = Sale()
         sale.party = customer
         sale.shipment_method = 'order'
@@ -100,14 +102,27 @@ class Test(unittest.TestCase):
         sale.click('confirm')
         self.assertEqual(sale.state, 'processing')
         self.assertEqual(sale.shipments[0].state, 'waiting')
+        invoice, = sale.invoices
+        shipment, = sale.shipments
+        move_ids = [move.id for move in shipment.moves]
+        self.assertTrue(move_ids)
         sale.click('draft')
+        sale.reload()
         self.assertEqual(sale.state, 'draft')
+        self.assertFalse(sale.invoices)
+        self.assertFalse(sale.shipments)
+        self.assertEqual(Invoice.find([('id', '=', invoice.id)]), [])
+        self.assertEqual(Shipment.find([('id', '=', shipment.id)]), [])
+        self.assertEqual(Move.find([('id', 'in', move_ids)]), [])
 
+        # Confirming again creates the invoice and shipment for the sale.
         sale.click('quote')
         sale.click('confirm')
         self.assertEqual(sale.state, 'processing')
         self.assertEqual(sale.shipments[0].state, 'waiting')
         shipment, = sale.shipments
+        self.assertEqual(len(sale.invoices), 1)
+        self.assertEqual(sale.invoices[0].state, 'draft')
         shipment.click('cancel')
         sale.click('draft')
         self.assertEqual(sale.state, 'draft')
@@ -147,5 +162,15 @@ class Test(unittest.TestCase):
         invoice, = sale.invoices
         invoice.click('post')
         self.assertEqual(invoice.state, 'posted')
+        shipment, = sale.shipments
+        move_ids = [move.id for move in shipment.moves]
+        self.assertFalse(sale.allow_draft)
         sale.click('draft')
+        sale.reload()
+        invoice.reload()
+        shipment.reload()
         self.assertEqual(sale.state, 'processing')
+        self.assertEqual(invoice.state, 'posted')
+        self.assertEqual(sale.invoices, [invoice])
+        self.assertEqual(sale.shipments, [shipment])
+        self.assertEqual({m.id for m in shipment.moves}, set(move_ids))

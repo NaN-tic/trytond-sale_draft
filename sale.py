@@ -31,6 +31,12 @@ class Sale(metaclass=PoolMeta):
         return all(i.state == 'draft' and not i.number for i in invoices)
 
     @classmethod
+    def process(cls, sales):
+        if Transaction().context.get('_sale_processing2confirmed_draft'):
+            return
+        super().process(sales)
+
+    @classmethod
     def draft(cls, sales):
         pool = Pool()
         Move = pool.get('stock.move')
@@ -39,6 +45,7 @@ class Sale(metaclass=PoolMeta):
         LineRecreated = pool.get('sale.line-recreated-stock.move')
         LineIgnored = pool.get('sale.line-ignored-stock.move')
         Warning = pool.get('res.user.warning')
+        production_sales = []
 
         moves = set()
         shipments = set()
@@ -51,6 +58,8 @@ class Sale(metaclass=PoolMeta):
             if not sale.allow_draft:
                 continue
             to_draft.append(sale)
+            if hasattr(cls, 'productions') and sale.state == 'processing':
+                production_sales.append(sale)
             moves.update(m for line in sale.lines for m in line.moves)
             shipments.update(sale.shipments)
             shipment_returns.update(sale.shipment_returns)
@@ -87,8 +96,10 @@ class Sale(metaclass=PoolMeta):
         moves = sorted(moves)
 
         # Draft first so deleting documents cannot process the sale again.
-        super().draft(to_draft)
-        with Transaction().set_user(0):
+        with Transaction().set_context(_sale_processing2confirmed_draft=True):
+            super().draft(to_draft)
+        with Transaction().set_user(0), Transaction().set_context(
+                _sale_processing2confirmed_draft=True):
             for Relation, field, records in [
                     (LineRecreated, 'move', moves),
                     (LineIgnored, 'move', moves)]:
@@ -105,7 +116,16 @@ class Sale(metaclass=PoolMeta):
             Shipment.delete(shipments)
             ShipmentReturn.delete(shipment_returns)
             cls._delete_invoice_lines(list(invoice_lines))
+            if production_sales:
+                cls._delete_sale_productions(production_sales)
         cls._process_invoice_fulfillment_states(cls.browse(to_draft))
+
+    @classmethod
+    def _delete_sale_productions(cls, sales):
+        Production = Pool().get('production')
+        productions = {p for sale in sales for p in sale.productions}
+        if productions:
+            Production.delete(list(productions))
 
     @classmethod
     def _delete_invoice_lines(cls, lines):

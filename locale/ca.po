@@ -12,3 +12,7 @@ msgstr ""
 "esborrany eliminarà els seus moviments d'estoc i els albarans que quedin buits, "
 "i revertirà el seu efecte sobre les existències. Si la mercaderia ja s'ha "
 "entregat, cancel·leu aquesta acció."
+
+msgctxt "model:ir.message,text:msg_sale_draft_drop_shipment"
+msgid "Sale \"%(sale)s\" cannot be returned to draft because it has shipped or completed direct shipments."
+msgstr "La venda \"%(sale)s\" no es pot passar a esborrany perquè té enviaments directes expedits o finalitzats."
