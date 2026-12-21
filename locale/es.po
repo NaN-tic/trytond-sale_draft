@@ -1,0 +1,6 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=utf-8\n"
+
+msgctxt "model:ir.message,text:msg_sale_draft_drop_shipment"
+msgid "Sale \"%(sale)s\" cannot be returned to draft because it has shipped or completed direct shipments."
+msgstr "La venta \"%(sale)s\" no se puede pasar a borrador porque tiene envíos directos expedidos o finalizados."

@@ -3,6 +3,21 @@ sale_draft
 
 The sale_draft module of the Tryton application platform.
 
+Returning sales to draft
+------------------------
+
+This module owns the allow_draft field, stock move and invoice line cleanup,
+the warning for completed shipments, production cleanup and the optional kit,
+standalone invoice line and drop shipment integrations. It preserves stock and
+invoice documents shared with other sales.
+
+Customer-specific production links are handled by the customer module; Phoenix
+overrides the production cleanup to remove its sale.line-production relations.
+
+sale_processing2confirmed is deprecated and contains no sale implementation.
+The processing-sale permission group and its enforcement belong to Phoenix;
+sale_draft does not depend on the deprecated module or inspect its activation.
+
 Installing
 ----------
 

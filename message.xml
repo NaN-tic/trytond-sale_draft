@@ -6,5 +6,8 @@
         <record model="ir.message" id="msg_draft_completed_shipments">
             <field name="text">The following shipments are completed: %(shipments)s. Returning the sales to draft will delete their stock moves and delete any shipments left empty, reversing their stock effects. If the goods have already been delivered, cancel this action.</field>
         </record>
+    <record model="ir.message" id="msg_sale_draft_drop_shipment">
+        <field name="text">Sale "%(sale)s" cannot be returned to draft because it has shipped or completed direct shipments.</field>
+    </record>
     </data>
 </tryton>
