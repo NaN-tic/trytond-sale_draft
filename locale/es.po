@@ -1,0 +1,19 @@
+#
+msgid ""
+msgstr "Content-Type: text/plain; charset=utf-8\n"
+
+msgctxt "field:sale.sale,allow_draft:"
+msgid "Allow Draft Sale"
+msgstr "Permitir devolver la venta al estado de borrador"
+
+msgctxt "model:ir.message,text:msg_draft_completed_shipments"
+msgid ""
+"The following shipments are completed: %(shipments)s. Returning the sales to"
+" draft will delete their stock moves and delete any shipments left empty, "
+"reversing their stock effects. If the goods have already been delivered, "
+"cancel this action."
+msgstr ""
+"Ya se han completado los siguientes albaranes: %(shipments)s. Si devuelve "
+"las ventas al estado de borrador, se eliminarán sus movimientos de "
+"existencias y los albaranes que queden vacíos. Se revertirán los cambios en "
+"las existencias. Si ya se ha entregado la mercancía, cancele esta acción."
