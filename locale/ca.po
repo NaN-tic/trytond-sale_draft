@@ -12,3 +12,7 @@ msgstr ""
 "esborrany eliminarà els seus moviments d'estoc i els albarans que quedin buits, "
 "i revertirà el seu efecte sobre les existències. Si la mercaderia ja s'ha "
 "entregat, cancel·leu aquesta acció."
+
+msgctxt "field:sale.sale,allow_draft:"
+msgid "Allow Draft Sale"
+msgstr "Permet tornar la venda a l'estat d'esborrany"
